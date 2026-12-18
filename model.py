@@ -133,3 +133,28 @@ def expert_positions(records, n=5, komi=0.5):
         torch.tensor(ids, dtype=torch.int64),
     )
 
+# Step 4 - PolicyNet
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+class PolicyNet(nn.Module):
+    """5x5 conv, (layers - 2) 3x3 convs, 1x1 conv + a bias per point; log-softmax over the legal points."""
+
+    def __init__(self, planes=46, k=32, layers=5, n=5):
+        super().__init__()
+        self.convs = nn.ModuleList(
+            [nn.Conv2d(planes, k, 5, padding=2)]
+            + [nn.Conv2d(k, k, 3, padding=1) for _ in range(layers - 2)]
+        )
+        self.head = nn.Conv2d(k, 1, 1, bias=False)
+        self.position_bias = nn.Parameter(torch.zeros(n * n))
+
+    def forward(self, x, legal):
+        for conv in self.convs:
+            x = torch.relu(conv(x))
+        logits = self.head(x).flatten(1) + self.position_bias
+        logits = logits.masked_fill(~legal, float("-inf"))
+        return torch.log_softmax(logits, dim=1)
+
