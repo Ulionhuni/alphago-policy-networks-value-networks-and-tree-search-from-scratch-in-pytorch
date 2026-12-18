@@ -98,3 +98,38 @@ def symmetries(planes, move):
 
     return torch.stack(xs), torch.tensor(moves, dtype=torch.int64)
 
+# Step 3 - expert_positions
+import torch
+
+
+def expert_positions(records, n=5, komi=0.5):
+    """Replay move lists; one example per non-pass move: (planes, legal mask, move, outcome for the mover, game index)."""
+    N = n * n
+    xs, legals, moves, colours, ids, z = [], [], [], [], [], []
+
+    for g, record in enumerate(records):
+        game = GoGame(n, komi)
+        start = len(moves)
+
+        for m in record:
+            if m != N:
+                xs.append(feature_planes(game))
+                legals.append([game.board[p] == 0 and bool(game.is_legal(p)) for p in range(N)])
+                moves.append(m)
+                colours.append(game.to_play)
+                ids.append(g)
+            game.play(m)
+
+        w = game.winner()
+        z.extend(1.0 if c == w else -1.0 for c in colours[start:])
+
+    M = len(moves)
+    x = torch.stack(xs) if M else torch.zeros(0, 46, n, n)
+    return (
+        x,
+        torch.tensor(legals, dtype=torch.bool).reshape(M, N),
+        torch.tensor(moves, dtype=torch.int64),
+        torch.tensor(z, dtype=torch.float32),
+        torch.tensor(ids, dtype=torch.int64),
+    )
+
