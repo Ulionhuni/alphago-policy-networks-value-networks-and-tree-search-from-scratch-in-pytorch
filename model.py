@@ -76,3 +76,25 @@ def feature_planes(game, value=False):
 
     return F.view(-1, n, n)
 
+# Step 2 - symmetries
+import torch
+
+
+def symmetries(planes, move):
+    """(C, n, n) planes and a point -> ((8, C, n, n) transformed planes, (8,) transformed points); index 0 unchanged."""
+    n = planes.shape[-1]
+    onehot = torch.zeros(n, n)
+    onehot.view(-1)[move] = 1.0
+
+    xs, moves = [], []
+    for j in range(8):
+        x = torch.rot90(planes, j % 4, dims=(-2, -1))
+        m = torch.rot90(onehot, j % 4, dims=(-2, -1))
+        if j >= 4:
+            x = torch.flip(x, dims=(-1,))
+            m = torch.flip(m, dims=(-1,))
+        xs.append(x)
+        moves.append(int(m.reshape(-1).argmax()))
+
+    return torch.stack(xs), torch.tensor(moves, dtype=torch.int64)
+
