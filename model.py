@@ -1,0 +1,78 @@
+"""
+AlphaGo: Policy Networks, Value Networks and Tree Search from Scratch in PyTorch
+
+Assembled from your step-by-step solutions.
+"""
+
+import numpy as np
+
+# Step 1 - feature_planes
+import torch
+
+
+def feature_planes(game, value=False):
+    """46 binary planes (47 with value=True) of shape (C, n, n), relative to the player to move."""
+    n = game.n
+    N = n * n
+    me = game.to_play
+    opp = 3 - me
+
+    def count(x):
+        return x if isinstance(x, int) else len(x)
+
+    F = torch.zeros(47 if value else 46, N, dtype=torch.float32)
+
+    # Plane 3: ones everywhere; plane 45 stays zeros
+    F[3] = 1.0
+
+    lib_cache = {} # stone -> liberties of its chain (one chain() call per chain)
+    for p in range(N):
+        c = game.board[p]
+
+        if c != 0:
+            # Planes 0-1: stone colour relative to the mover
+            F[0 if c == me else 1, p] = 1.0
+
+            # Planes 4-11: turns since the stone was placed
+            t = game.moves - game.played_at[p] + 1
+            if t >= 1: 
+                F[4 + min(t, 8) - 1,p] = 1.0
+            
+            # Planes 12-19: liberties of the stone's chain
+            if p not in lib_cache:
+                stones, libs = game.chain(p)
+                L = count(libs)
+                for s in stones:
+                    lib_cache[s] = L
+            L = lib_cache[p]
+            if L >= 1:
+                F[12 + min(L, 8) - 1, p] = 1.0
+            continue
+
+        # Plane 2: empty point
+        F[2, p] = 1.0
+
+        # Planes 20-44: only for legal moves
+        legal, captured, size, libs = game.move_info(p)
+        if not legal:
+            continue
+
+        C = count(captured)
+        if C > 0:
+            F[20 + min(C, 8) - 1, p] = 1.0
+
+        L = count(libs)
+        if L == 1:
+            F[28 + min(count(size), 8) - 1, p] = 1.0
+        if L >= 1:
+            F[36 + min(L, 8) - 1, p] = 1.0
+
+        if not game.is_eye(p):
+            F[44, p] = 1.0
+
+    # Plane 46: black to move
+    if value and me == 1:
+        F[46] = 1.0
+
+    return F.view(-1, n, n)
+
