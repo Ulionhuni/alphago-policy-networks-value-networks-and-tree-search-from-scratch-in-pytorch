@@ -171,3 +171,101 @@ def sl_step(net, optimizer, x, legal, moves):
     optimizer.step()
     return loss.item()
 
+# Step 6 - RolloutPolicy
+import math
+
+
+class RolloutPolicy:
+    """Linear softmax over binary pattern features (save atari, neighbour of the last move, 3x3 pattern)."""
+
+    OFFSETS = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
+
+    def __init__(self):
+        self.index = {}  # feature key -> weight index
+        self.w = []      # float weights
+
+    def features(self, game, p):
+        n = game.n
+        me = game.to_play
+        r, c = divmod(p, n)
+        keys = []
+
+        # save_atari: an own neighbouring chain in atari, and the move leaves >= 2 liberties
+        in_atari = False
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            rr, cc = r + dr, c + dc
+            if 0 <= rr < n and 0 <= cc < n:
+                q = rr * n + cc
+                if game.board[q] == me and len(game.chain(q)[1]) == 1:
+                    in_atari = True
+                    break
+        if in_atari:
+            libs = game.move_info(p)[3]
+            if (libs if isinstance(libs, int) else len(libs)) >= 2:
+                keys.append(("save_atari",))
+
+        # neighbour: within the 8-neighbourhood of the previous board move
+        last = game.last_move
+        if last is not None and last != game.pass_move:
+            lr_, lc = divmod(last, n)
+            dr, dc = r - lr_, c - lc
+            if max(abs(dr), abs(dc)) == 1:
+                keys.append(("neighbour", dr, dc))
+
+        # pattern: 3x3 neighbourhood codes
+        codes = []
+        for dr, dc in self.OFFSETS:
+            rr, cc = r + dr, c + dc
+            if not (0 <= rr < n and 0 <= cc < n):
+                codes.append(0)
+                continue
+            q = rr * n + cc
+            s = game.board[q]
+            if s == 0:
+                codes.append(1)
+            else:
+                L = min(len(game.chain(q)[1]), 3)
+                codes.append(1 + L if s == me else 4 + L)
+        keys.append(("pattern", *codes))
+        return keys
+
+    def _score(self, keys):
+        return sum(self.w[self.index[k]] for k in keys if k in self.index)
+
+    @staticmethod
+    def _softmax(scores):
+        if not scores:
+            return []
+        m = max(scores)
+        e = [math.exp(s - m) for s in scores]
+        t = sum(e)
+        return [v / t for v in e]
+
+    def probs(self, game, moves):
+        return self._softmax([self._score(self.features(game, p)) for p in moves])
+
+    def train_step(self, game, move, moves, lr):
+        feats = [self.features(game, p) for p in moves]
+        for keys in feats:
+            for k in keys:
+                if k not in self.index:
+                    self.index[k] = len(self.w)
+                    self.w.append(0.0)
+        pr = self._softmax([self._score(keys) for keys in feats])
+        for p, keys, q in zip(moves, feats, pr):
+            g = lr * ((1.0 if p == move else 0.0) - q)
+            for k in keys:
+                self.w[self.index[k]] += g
+
+    def act(self, game, rng):
+        moves = game.sensible_moves()
+        if not moves:
+            return game.pass_move
+        u = rng.random()
+        total = 0.0
+        for p, q in zip(moves, self.probs(game, moves)):
+            total += q
+            if total > u:
+                return p
+        return moves[-1]
+
