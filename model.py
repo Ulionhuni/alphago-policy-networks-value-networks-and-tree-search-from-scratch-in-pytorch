@@ -351,3 +351,33 @@ def self_play(current, opponent, n_games, generator, n=5, komi=0.5):
         int(wins)
     )
 
+# Step 9 - train_rl_policy
+import copy
+import torch
+
+
+def train_rl_policy(sl_net, iterations, n_games, pool_every, lr, generator):
+    """REINFORCE self-play from a copy of sl_net against opponents drawn from a pool. Returns (net, pool, history)."""
+    net = copy.deepcopy(sl_net)
+    optimizer = torch.optim.SGD(net.parameters(), lr=lr)
+    opponent = copy.deepcopy(sl_net) # separate network; its weights are reloaded from the pool
+    pool = [copy.deepcopy(sl_net.state_dict())]
+    history = []
+
+    for it in range(1, iterations + 1):
+        k = int(torch.randint(len(pool), (1,), generator=generator))
+        opponent.load_state_dict(pool[k])
+
+        x, mask, actions, z, wins = self_play(net, opponent, n_games, generator)
+
+        logp = net(x, mask).gather(1, actions.unsqueeze(1)).squeeze(1)
+        loss = -(z * logp).sum() / n_games
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+
+        history.append(wins / n_games)
+        if it % pool_every == 0:
+            pool.append(copy.deepcopy(net.state_dict()))
+    return net, pool, history
+
