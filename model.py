@@ -290,3 +290,64 @@ def sample_moves(net, games, generator):
             moves[i] = m
     return moves, x, mask
 
+# Step 8 - self_play
+import torch
+
+def _game_over(game):
+    """True once the game has ended (supports is_over() / over / game_over)."""
+    for name in ("is_over", "over", "game_over", "done"):
+        if hasattr(game, name):
+            a = getattr(game, name)
+            return bool(a() if callable(a) else a)
+    raise AttributeError("GoGame has no is_over/over/game_over/done")
+    
+def self_play(current, opponent, n_games, generator, n=5, komi=0.5):
+    """current is black in even games, white in odd ones. Returns (x, mask, actions, z, wins) for current's moves."""
+    games = [GoGame(n, komi) for _ in range(n_games)]
+    colour = [1 if i % 2 == 0 else 2 for i in range(n_games)] # current's colour in game i
+    rec_x = [[] for _ in range(n_games)]
+    rec_m = [[] for _ in range(n_games)]
+    rec_a = [[] for _ in range(n_games)]
+
+    while True: 
+        live = [i for i in range(n_games) if not _game_over(games[i])]
+        if not live: 
+            break
+        mine = [i for i in live if games[i].to_play == colour[i]]
+        theirs = [i for i in live if games[i].to_play != colour[i]]
+
+        chosen = {}
+        if mine: 
+            moves, x, mask = sample_moves(current, [games[i] for i in mine], generator)
+            for k, i in enumerate(mine):
+                chosen[i] = moves[k]
+                if moves[k] != games[i].pass_move:
+                    rec_x[i].append(x[k])
+                    rec_m[i].append(mask[k])
+                    rec_a[i].append(moves[k])
+        if theirs: 
+            moves, _, _ = sample_moves(opponent, [games[i] for i in theirs], generator)
+            for k, i in enumerate(theirs):
+                chosen[i] = moves[k]
+        
+        for i, m in chosen.items():
+            games[i].play(m)
+        
+    won = [games[i].winner() == colour[i] for i in range(n_games)]
+    wins = sum(won)
+
+    xs = [p for i in range(n_games) for p in rec_x[i]]
+    ms = [p for i in range(n_games) for p in rec_m[i]]
+    acts = [p for i in range(n_games) for p in rec_a[i]]
+    z = [1.0 if won[i] else -1.0 for i in range(n_games) for _ in rec_a[i]]
+
+    M = len(acts)
+    N = n * n
+    return (
+        torch.stack(xs) if M else torch.zeros(0, 46, n, n),
+        torch.stack(ms) if M else torch.zeros(0, 46, dtype=torch.bool),
+        torch.tensor(acts, dtype=torch.int64),
+        torch.tensor(z, dtype=torch.float32),
+        int(wins)
+    )
+
