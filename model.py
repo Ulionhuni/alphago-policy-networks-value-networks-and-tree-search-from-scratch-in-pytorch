@@ -269,3 +269,24 @@ class RolloutPolicy:
                 return p
         return moves[-1]
 
+# Step 7 - sample_moves
+import torch
+
+
+def sample_moves(net, games, generator):
+    """One batched forward pass; sample a sensible move per game (pass if none). Returns (moves list, x, mask)."""
+    x = torch.stack([feature_planes(g) for g in games])
+    mask = x[:, 44].flatten(1).bool()
+
+    moves = [g.pass_move for g in games]
+    rows = [i for i in range(len(games)) if bool(mask[i].any())]
+    has = mask.any(dim=1)  # (B,) bool: games with at least one sensible move
+    if has.any():
+        with torch.no_grad():
+            probs = net(x[has], mask[has]).exp()
+        picks = torch.multinomial(probs, 1, generator=generator).squeeze(1).tolist()
+        rows = [i for i, h in enumerate(has.tolist()) if h]
+        for i, m in zip(rows, picks):
+            moves[i] = m
+    return moves, x, mask
+
