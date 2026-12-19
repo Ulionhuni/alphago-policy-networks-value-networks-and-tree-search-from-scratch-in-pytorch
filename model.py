@@ -158,3 +158,16 @@ class PolicyNet(nn.Module):
         logits = logits.masked_fill(~legal, float("-inf"))
         return torch.log_softmax(logits, dim=1)
 
+# Step 5 - sl_step
+import torch
+
+
+def sl_step(net, optimizer, x, legal, moves):
+    """One SGD step on -mean log p(expert move | position); returns the loss before the step as a float."""
+    logp = net(x, legal)
+    loss = -logp.gather(1, moves.unsqueeze(1)).mean()
+    optimizer.zero_grad()
+    loss.backward()
+    optimizer.step()
+    return loss.item()
+
