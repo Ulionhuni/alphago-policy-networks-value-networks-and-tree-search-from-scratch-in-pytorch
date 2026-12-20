@@ -381,3 +381,61 @@ def train_rl_policy(sl_net, iterations, n_games, pool_every, lr, generator):
             pool.append(copy.deepcopy(net.state_dict()))
     return net, pool, history
 
+# Step 10 - value_positions
+import torch
+
+
+def value_positions(sl_net, rl_net, n_games, u_max, generator, all_positions=False, n=5, komi=0.5):
+    """SL moves before U, a uniform random move at U, RL moves after; keep (s_{U+1}, z) per game, or every position."""
+    games = [GoGame(n, komi) for _ in range(n_games)]
+    U = torch.randint(1, u_max + 1, (n_games,), generator=generator).tolist()
+    kept = [[] for _ in range(n_games)] # per game: list of (planes, player to move)
+
+    while True:
+        live = [i for i in range(n_games) if not _game_over(games[i])]
+        if not live: 
+            break
+        
+        if all_positions: 
+            for i in live:
+                kept[i].append((feature_planes(games[i], value=True), games[i].to_play))
+        
+        sl_group = [i for i in live if games[i].moves + 1 < U[i]]
+        rl_group = [i for i in live if games[i].moves + 1 > U[i]]
+        rand_group = [i for i in live if games[i].moves + 1 == U[i]]
+
+        chosen = {}
+        if sl_group: 
+            moves, _, _ = sample_moves(sl_net, [games[i] for i in sl_group], generator)
+            chosen.update(zip(sl_group, moves))
+        if rl_group:
+            moves, _, _ = sample_moves(rl_net, [games[i] for i in rl_group], generator)
+            chosen.update(zip(rl_group, moves))
+        for i in rand_group:
+            legal = list(games[i].legal_moves())
+            if legal:
+                chosen[i] = legal[int(torch.randint(len(legal), (1,), generator=generator))]
+            else:
+                chosen[i] = games[i].pass_move
+        
+        for i, m in chosen.items():
+            games[i].play(m)
+        
+        if not all_positions:
+            for i in rand_group:
+                g = games[i]
+                if not _game_over(g):
+                    kept[i].append((feature_planes(g, value=True), g.to_play))
+    
+    xs, z = [], []
+    for i in range(n_games):
+        w = games[i].winner()
+        for planes, player in kept[i]:
+            xs.append(planes)
+            z.append(1.0 if player == w else -1.0)
+    
+    return (
+        torch.stack(xs) if xs else torch.zeros(0, 47, n, n),
+        torch.tensor(z, dtype=torch.float32)
+    )
+
