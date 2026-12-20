@@ -496,3 +496,23 @@ class Node:
                 best, best_score = a, score
         return best
 
+# Step 13 - backup
+def add_virtual_loss(path, n_vl):
+    """On every (node, a) of the path: Nr += n_vl, Wr -= n_vl."""
+    for node, a in path:
+        e = node.edges[a]
+        e["Nr"] += n_vl
+        e["Wr"] -= n_vl
+
+
+def backup(path, leaf_player, v, z, n_vl):
+    """Replace the virtual loss by the rollout result z and add the value v (if not None), signed per node."""
+    for node, a in path:
+        e = node.edges[a]
+        sign = 1.0 if node.game.to_play == leaf_player else -1.0
+        e["Nr"] += 1 - n_vl
+        e["Wr"] += n_vl + sign * z
+        if v is not None:
+            e["Nv"] += 1
+            e["Wv"] += sign * v
+
