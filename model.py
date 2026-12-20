@@ -516,3 +516,75 @@ def backup(path, leaf_player, v, z, n_vl):
             e["Nv"] += 1
             e["Wv"] += sign * v
 
+# Step 14 - mcts_move
+import torch
+
+
+def priors(sl_net, game, temperature):
+    """softmax(log p_sigma / temperature) over the sensible moves, as {move: probability}; {pass: 1.0} if none."""
+    x = feature_planes(game)
+    mask = x[44].flatten().bool()
+    moves = [p for p, ok in enumerate(mask.tolist()) if ok]
+    if not moves:
+        return {game.pass_move: 1.0}
+    with torch.no_grad():
+        logp = sl_net(x.unsqueeze(0), mask.unsqueeze(0))[0]
+    probs = torch.softmax(logp[moves] / temperature, dim=0).tolist()
+    return dict(zip(moves, probs))
+
+def _rollout_result(leaf, player, rollout, rng):
+    """Play a copy of leaf to the end with the rollout policy; +1 if player wins, else -1."""
+    g = leaf.copy()
+    while not _game_over(g):
+        g.play(rollout.act(g, rng))
+    return 1.0 if g.winner() == player else -1.0
+
+def mcts_move(game, sl_net, value_net, rollout, n_sim, lam, rng, c_puct=1.0, n_vl=3, n_thr=1, temperature=0.67):
+    """n_sim simulations of selection, evaluation (value net and rollout mixed by lam), backup and expansion.
+    Returns (most visited root move, root)."""
+    root = Node(game.copy(), priors(sl_net, game, temperature))
+
+    for _ in range(n_sim):
+        # Selection
+        path = []
+        node = root
+        while True:
+            a = node.select(c_puct, lam)
+            path.append((node, a))
+            child = node.edges[a]["child"]
+            if child is None:
+                break
+            node = child
+
+        # Virtual loss, then the leaf
+        add_virtual_loss(path, n_vl)
+        leaf = node.game.copy()
+        leaf.play(a)
+        player = leaf.to_play
+
+        # Evaluation
+        over = _game_over(leaf)
+        if over:
+            v = z = 1.0 if leaf.winner() == player else -1.0
+        else:
+            if lam < 1:
+                with torch.no_grad():
+                    v = float(value_net(feature_planes(leaf, value=True).unsqueeze(0)))
+            else:
+                v = None
+            z = _rollout_result(leaf, player, rollout, rng) if lam > 0 else 0.0
+
+        # Backup
+        backup(path, player, v, z, n_vl)
+
+        # Expansion
+        edge = node.edges[a]
+        if edge["child"] is None and edge["Nr"] > n_thr and not over:
+            edge["child"] = Node(leaf, priors(sl_net, leaf, temperature))
+
+    best, best_n = None, -1
+    for a, e in root.edges.items():
+        if e["Nr"] > best_n:
+            best, best_n = a, e["Nr"]
+    return best, root
+
