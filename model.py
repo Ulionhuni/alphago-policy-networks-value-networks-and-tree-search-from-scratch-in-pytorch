@@ -439,3 +439,29 @@ def value_positions(sl_net, rl_net, n_games, u_max, generator, all_positions=Fal
         torch.tensor(z, dtype=torch.float32)
     )
 
+# Step 11 - ValueNet
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+class ValueNet(nn.Module):
+    """5x5 conv, (layers - 1) 3x3 convs, 1x1 conv, fully connected hidden layer, tanh output of shape (B,)."""
+
+    def __init__(self, planes=47, k=32, layers=5, n=5, hidden=256):
+        super().__init__()
+        self.convs = nn.ModuleList(
+            [nn.Conv2d(planes, k, 5, padding=2)]
+            + [nn.Conv2d(k, k, 3, padding=1) for _ in range(layers - 1)]
+        )
+        self.head = nn.Conv2d(k, 1, 1)
+        self.fc = nn.Linear(n * n, hidden)
+        self.out = nn.Linear(hidden, 1)
+
+    def forward(self, x):
+        for conv in self.convs:
+            x = torch.relu(conv(x))
+        x = self.head(x).flatten(1)
+        x = torch.relu(self.fc(x))
+        return torch.tanh(self.out(x)).squeeze(1)
+
