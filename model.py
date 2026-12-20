@@ -465,3 +465,34 @@ class ValueNet(nn.Module):
         x = torch.relu(self.fc(x))
         return torch.tanh(self.out(x)).squeeze(1)
 
+# Step 12 - Node
+import math
+
+
+class Node:
+    """A search-tree position: edges with prior P, counts Nv / Nr, total values Wv / Wr and a child node."""
+
+    def __init__(self, game, priors):
+        self.game = game
+        self.edges = {
+            a: {"P": float(p), "Nv": 0, "Nr": 0, "Wv": 0.0, "Wr": 0.0, "child": None}
+            for a, p in priors.items()
+        }
+
+    def q(self, a, lam):
+        """(1 - lam) * Wv / Nv + lam * Wr / Nr, a term with count 0 counting as 0."""
+        e = self.edges[a]
+        qv = e["Wv"] / e["Nv"] if e["Nv"] else 0.0
+        qr = e["Wr"] / e["Nr"] if e["Nr"] else 0.0
+        return (1 - lam) * qv + lam * qr
+
+    def select(self, c_puct, lam):
+        """argmax over edges of q + c_puct * P * sqrt(sum of Nr) / (1 + Nr); first edge on ties."""
+        sqrt_total = math.sqrt(sum(e["Nr"] for e in self.edges.values()))
+        best, best_score = None, -math.inf
+        for a, e in self.edges.items():
+            score = self.q(a, lam) + c_puct * e["P"] * sqrt_total / (1 + e["Nr"])
+            if score > best_score:  # strict: ties keep the first move in edge order
+                best, best_score = a, score
+        return best
+
