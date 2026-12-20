@@ -521,7 +521,7 @@ import torch
 
 
 def priors(sl_net, game, temperature):
-    """softmax(log p_sigma / temperature) over the sensible moves, as {move: probability}; {pass: 1.0} if none."""
+    """SL prior over sensible moves: softmax(log p_sigma / temperature) over the sensible moves, as {move: probability}; {pass: 1.0} if none."""
     x = feature_planes(game)
     mask = x[44].flatten().bool()
     moves = [p for p, ok in enumerate(mask.tolist()) if ok]
